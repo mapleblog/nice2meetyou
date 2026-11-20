@@ -35,10 +35,10 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     function playLoginTransition(dest) {
-        var heartEl  = document.getElementById('loginHeartIcon');
-        var fillEl   = document.getElementById('loginFillCircle');
-        var rings    = document.querySelectorAll('.login-ring');
-        var overlay  = document.getElementById('loginTransitionOverlay');
+        const heartEl  = document.getElementById('loginHeartIcon');
+        const fillEl   = document.getElementById('loginFillCircle');
+        const rings    = document.querySelectorAll('.login-ring');
+        const overlay  = document.getElementById('loginTransitionOverlay');
 
         // Make overlay capture pointer events during animation
         overlay.style.pointerEvents = 'all';

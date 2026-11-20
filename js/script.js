@@ -58,10 +58,6 @@ document.addEventListener('DOMContentLoaded', function() {
             audioPlayer.addEventListener('error', function(e) {
                 console.error('音频加载错误:', e);
             });
-            
-            // 添加调试信息
-            audioPlayer.addEventListener('canplay', function() {
-            });
         } catch (err) {
             console.error('设置音乐源时出错:', err);
         }

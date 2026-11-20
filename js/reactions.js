@@ -208,7 +208,6 @@ document.addEventListener('DOMContentLoaded', function() {
                 const path = `reactions/${itemType}/${itemId}`;
                 
                 db.ref(path).set(reactions)
-
                     .catch(error => console.error('保存表情反应到 Firebase 失败:', error));
             }
         } catch (error) {

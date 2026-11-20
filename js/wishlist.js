@@ -180,7 +180,6 @@ document.addEventListener('DOMContentLoaded', function() {
             if (typeof firebase !== 'undefined' && firebase.apps.length > 0) {
                 const db = firebase.database();
                 db.ref('wishes').set(wishes)
-
                     .catch(error => console.error('保存到 Firebase 失败:', error));
             }
         } catch (error) {
