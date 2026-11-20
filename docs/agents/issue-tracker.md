@@ -13,6 +13,10 @@ Issues and PRDs for this repo live as GitHub issues. Use the `gh` CLI for all op
 
 Infer the repo from `git remote -v` — `gh` does this automatically when run inside a clone.
 
+## Pull requests as a request surface
+
+**No.** External PRs are not part of the triage queue. `/triage` processes issues only.
+
 ## When a skill says "publish to the issue tracker"
 
 Create a GitHub issue.

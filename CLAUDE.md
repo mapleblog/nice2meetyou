@@ -2,7 +2,7 @@
 
 ### Issue tracker
 
-Issues live in GitHub Issues; use `gh` CLI for all operations. See `docs/agents/issue-tracker.md`.
+Issues live in GitHub Issues; use `gh` CLI for all operations. External PRs are not a triage surface. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
