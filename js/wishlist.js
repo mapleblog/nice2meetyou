@@ -11,6 +11,9 @@ document.addEventListener('DOMContentLoaded', function() {
     const typeOptions = document.querySelectorAll('.wish-type-option');
     const wishList = document.getElementById('wish-list');
 
+    // 当前正在编辑的愿望ID
+    let editingWishId = null;
+
     // 初始化
     initWishlist();
 
@@ -18,14 +21,12 @@ document.addEventListener('DOMContentLoaded', function() {
      * 初始化愿望清单功能
      */
     function initWishlist() {
-        // 删除标题为 undefined 的愿望
-        removeUndefinedWishes();
-        
-        // 尝试从 Firebase 加载愿望
-        loadWishesFromFirebase();
-        
-        // 加载已保存的愿望（如果 Firebase 加载失败，将使用本地数据）
+        // 先显示本地缓存，再从 Firebase 更新
         loadWishes();
+        sharedList.load('wishes')
+            .then(removeUndefinedWishes)
+            .then(loadWishes)
+            .catch(error => console.error('从 Firebase 加载愿望失败:', error));
 
         // 设置优先级选择事件
         setupPrioritySelection();
@@ -59,7 +60,7 @@ document.addEventListener('DOMContentLoaded', function() {
     /**
      * 处理愿望表单提交
      */
-    function handleWishSubmit(event) {
+    async function handleWishSubmit(event) {
         event.preventDefault();
         
         // 获取表单数据
@@ -79,25 +80,47 @@ document.addEventListener('DOMContentLoaded', function() {
             return;
         }
         
-        // 创建新愿望对象
-        const wish = {
-            id: Date.now(),
+        const fields = {
             title: escapeHtml(title),
             description: escapeHtml(description),
             type: type,
-            targetDate: targetDate,
-            createdAt: Date.now(),
-            completed: false
+            targetDate: targetDate
         };
         
-        // 保存愿望
-        saveWish(wish);
-        
-        // 重置表单
-        resetWishForm();
-        
-        // 重新加载愿望列表
-        loadWishes();
+        // 保存成功后才重置表单
+        const submitButton = wishlistForm.querySelector('.submit-button');
+        submitButton.disabled = true;
+        try {
+            if (editingWishId) {
+                const found = await updateWish(editingWishId, fields);
+                if (!found) {
+                    stopEditWish();
+                    alert('这个愿望已被删除。内容已保留，再次点击添加可作为新愿望保存。');
+                    return;
+                }
+            } else {
+                await saveWish({
+                    id: Date.now(),
+                    ...fields,
+                    createdAt: Date.now(),
+                    completed: false
+                });
+            }
+            resetWishForm();
+        } catch (error) {
+            console.error('保存愿望失败:', error);
+            alert('愿望保存失败，内容已保留。请检查网络或重新登录后再试。');
+        } finally {
+            submitButton.disabled = false;
+        }
+    }
+
+    /**
+     * 退出编辑状态
+     */
+    function stopEditWish() {
+        editingWishId = null;
+        wishlistForm.querySelector('.submit-button').textContent = '添加愿望';
     }
 
     /**
@@ -111,132 +134,59 @@ document.addEventListener('DOMContentLoaded', function() {
         
         // 移除所有类型选项的选中状态
         typeOptions.forEach(option => option.classList.remove('selected'));
+        
+        stopEditWish();
     }
 
     /**
-     * 获取所有愿望
+     * 保存新愿望
      */
-    function getWishes() {
-        const wishesJson = localStorage.getItem('wishes');
-        return wishesJson ? JSON.parse(wishesJson) : [];
+    async function saveWish(wish) {
+        await sharedList.change('wishes', list => [...list, wish]);
+        loadWishes();
     }
 
     /**
-     * 保存愿望
+     * 更新愿望，返回该愿望是否还存在
      */
-    function saveWish(wish) {
-        const wishes = getWishes();
-        wishes.push(wish);
-        localStorage.setItem('wishes', JSON.stringify(wishes));
-        
-        // 保存到Firebase
-        saveWishesToFirebase(wishes);
-    }
-
-    /**
-     * 更新愿望
-     */
-    function updateWish(updatedWish) {
-        const wishes = getWishes();
-        const index = wishes.findIndex(wish => wish.id === updatedWish.id);
-        
-        if (index !== -1) {
-            wishes[index] = updatedWish;
-            localStorage.setItem('wishes', JSON.stringify(wishes));
-            
-            // 保存到Firebase
-            saveWishesToFirebase(wishes);
-            
-            return true;
-        }
-        
-        return false;
+    async function updateWish(wishId, changes) {
+        const wishes = await sharedList.change('wishes', list => list.map(wish =>
+            wish.id === wishId ? { ...wish, ...changes } : wish
+        ));
+        loadWishes();
+        return wishes.some(wish => wish.id === wishId);
     }
 
     /**
      * 删除愿望
      */
-    function deleteWish(wishId) {
-        const wishes = getWishes();
-        const filteredWishes = wishes.filter(wish => wish.id !== wishId);
-        
-        if (filteredWishes.length !== wishes.length) {
-            localStorage.setItem('wishes', JSON.stringify(filteredWishes));
-            
-            // 保存到Firebase
-            saveWishesToFirebase(filteredWishes);
-            
-            return true;
+    async function deleteWish(wishId) {
+        try {
+            await sharedList.change('wishes', list => list.filter(wish => wish.id !== wishId));
+        } catch (error) {
+            console.error('删除愿望失败:', error);
+            alert('愿望删除失败。请检查网络或重新登录后再试。');
+            return;
         }
+        loadWishes();
         
-        return false;
+        // 如果正在编辑被删除的愿望，重置表单
+        if (editingWishId === wishId) {
+            resetWishForm();
+        }
     }
 
     /**
-     * 保存愿望到 Firebase
-     */
-    function saveWishesToFirebase(wishes) {
-        try {
-            if (typeof firebase !== 'undefined' && firebase.apps.length > 0) {
-                const db = firebase.database();
-                db.ref('wishes').set(wishes)
-                    .catch(error => console.error('保存到 Firebase 失败:', error));
-            }
-        } catch (error) {
-            console.error('Firebase 操作失败:', error);
-        }
-    }
-    
-    /**
      * 删除标题为 undefined 的愿望
      */
-    function removeUndefinedWishes() {
-        const wishes = getWishes();
-        const validWishes = wishes.filter(wish => {
-            // 检查标题是否为 undefined 或者 'undefined'
-            return wish.title !== undefined && wish.title !== 'undefined' && wish.title.trim() !== '';
-        });
+    async function removeUndefinedWishes(wishes) {
+        const isValid = wish => wish.title !== undefined && wish.title !== 'undefined' && wish.title.trim() !== '';
         
-        // 如果有无效愿望被移除
-        if (validWishes.length < wishes.length) {
-            localStorage.setItem('wishes', JSON.stringify(validWishes));
-            
-            // 同步到 Firebase
-            saveWishesToFirebase(validWishes);
-            
-            // 重新加载愿望列表
-            loadWishes();
-            
-            return true;
-        }
-        
-        return false;
-    }
-    
-    /**
-     * 从 Firebase 加载愿望
-     */
-    function loadWishesFromFirebase() {
-        try {
-            if (typeof firebase !== 'undefined' && firebase.apps.length > 0) {
-                const db = firebase.database();
-                db.ref('wishes').once('value')
-                    .then(snapshot => {
-                        const firebaseWishes = snapshot.val();
-                        if (firebaseWishes) {
-                            // 将 Firebase 数据保存到本地存储
-                            localStorage.setItem('wishes', JSON.stringify(firebaseWishes));
-                            // 重新加载愿望
-                            loadWishes();
-                        }
-                    })
-                    .catch(error => console.error('从 Firebase 加载愿望失败:', error));
-            }
-        } catch (error) {
-            console.error('Firebase 操作失败:', error);
+        if (!wishes.every(isValid)) {
+            await sharedList.change('wishes', list => list.filter(isValid));
         }
     }
-    
+
     /**
      * 加载愿望列表
      */
@@ -250,7 +200,7 @@ document.addEventListener('DOMContentLoaded', function() {
         }
         
         // 获取保存的愿望
-        const wishes = getWishes();
+        const wishes = sharedList.cached('wishes');
         
         if (wishes.length === 0) {
             wishList.innerHTML = '';
@@ -380,7 +330,6 @@ document.addEventListener('DOMContentLoaded', function() {
                 const wishId = parseInt(this.dataset.id);
                 if (confirm('确定要删除这个愿望吗？')) {
                     deleteWish(wishId);
-                    loadWishes();
                 }
             });
         }
@@ -389,14 +338,15 @@ document.addEventListener('DOMContentLoaded', function() {
     /**
      * 切换愿望完成状态
      */
-    function toggleWishCompletion(wishId) {
-        const wishes = getWishes();
-        const wishIndex = wishes.findIndex(wish => wish.id === wishId);
+    async function toggleWishCompletion(wishId) {
+        const wish = sharedList.cached('wishes').find(wish => wish.id === wishId);
+        if (!wish) return;
         
-        if (wishIndex !== -1) {
-            wishes[wishIndex].completed = !wishes[wishIndex].completed;
-            localStorage.setItem('wishes', JSON.stringify(wishes));
-            loadWishes();
+        try {
+            await updateWish(wishId, { completed: !wish.completed });
+        } catch (error) {
+            console.error('更新愿望失败:', error);
+            alert('愿望更新失败。请检查网络或重新登录后再试。');
         }
     }
 
@@ -404,8 +354,7 @@ document.addEventListener('DOMContentLoaded', function() {
      * 编辑愿望
      */
     function editWish(wishId) {
-        const wishes = getWishes();
-        const wish = wishes.find(wish => wish.id === wishId);
+        const wish = sharedList.cached('wishes').find(wish => wish.id === wishId);
         
         if (!wish) return;
         
@@ -424,68 +373,12 @@ document.addEventListener('DOMContentLoaded', function() {
             }
         });
         
-        // 修改提交按钮文本
-        const submitButton = wishlistForm.querySelector('.submit-button');
-        submitButton.textContent = '更新愿望';
-        
-        // 添加编辑状态标记
-        wishlistForm.dataset.editing = 'true';
-        wishlistForm.dataset.editId = wishId;
+        // 进入编辑状态
+        editingWishId = wishId;
+        wishlistForm.querySelector('.submit-button').textContent = '更新愿望';
         
         // 滚动到表单位置
         wishlistForm.scrollIntoView({ behavior: 'smooth' });
-        
-        // 修改表单提交处理
-        wishlistForm.removeEventListener('submit', handleWishSubmit);
-        wishlistForm.addEventListener('submit', function handleEditSubmit(e) {
-            e.preventDefault();
-            
-            // 获取表单数据
-            const title = wishTitleInput.value.trim();
-            const description = wishDescriptionInput.value.trim();
-            const targetDate = wishTargetDateInput.value;
-            const type = selectedTypeInput.value;
-            
-            // 验证表单
-            if (!title) {
-                alert('请输入愿望标题');
-                return;
-            }
-            
-            if (!type) {
-                alert('请选择愿望类型');
-                return;
-            }
-            
-            // 更新愿望对象
-            const updatedWish = {
-                ...wish,
-                title: escapeHtml(title),
-                description: escapeHtml(description),
-                type: type,
-                targetDate: targetDate
-            };
-            
-            // 保存更新后的愿望
-            updateWish(updatedWish);
-            
-            // 重置表单
-            resetWishForm();
-            
-            // 恢复提交按钮文本
-            submitButton.textContent = '添加愿望';
-            
-            // 移除编辑状态标记
-            delete wishlistForm.dataset.editing;
-            delete wishlistForm.dataset.editId;
-            
-            // 恢复原始表单提交处理
-            wishlistForm.removeEventListener('submit', handleEditSubmit);
-            wishlistForm.addEventListener('submit', handleWishSubmit);
-            
-            // 重新加载愿望列表
-            loadWishes();
-        });
     }
 
     /**

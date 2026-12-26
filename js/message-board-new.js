@@ -12,11 +12,11 @@ document.addEventListener('DOMContentLoaded', function() {
     // u5f53u524du6b63u5728u7f16u8f91u7684u7559u8a00ID
     let editingMessageId = null;
     
-    // u4eceFirebaseu52a0u8f7du7559u8a00
-    loadMessagesFromFirebase();
-    
-    // u52a0u8f7du7559u8a00
+    // 先显示本地缓存，再从 Firebase 更新
     loadMessages();
+    sharedList.load('messages')
+        .then(loadMessages)
+        .catch(error => console.error('从 Firebase 加载留言失败:', error));
     
     // u4eceLocalStorageu52a0u8f7du7528u6237u540du79f0
     if (localStorage.getItem('userName')) {
@@ -24,7 +24,7 @@ document.addEventListener('DOMContentLoaded', function() {
     }
     
     // u63d0u4ea4u7559u8a00u8868u5355u4e8bu4ef6
-    messageForm.addEventListener('submit', function(e) {
+    messageForm.addEventListener('submit', async function(e) {
         e.preventDefault();
         
         const name = messageNameInput.value.trim();
@@ -43,35 +43,47 @@ document.addEventListener('DOMContentLoaded', function() {
         // u4fdd u5b58u7528u6237u6635u79f0
         localStorage.setItem('userName', name);
         
-        if (editingMessageId) {
-            // u66f4u65b0u5df2u6709u7559u8a00
-            updateMessage(editingMessageId, text);
-        } else {
-            // u521bu5efau65b0u7559u8a00
-            const message = {
-                id: Date.now(),
-                author: name,
-                text: text,
-                time: new Date().toLocaleString(),
-                createdAt: Date.now()
-            };
-            
-            saveMessage(message);
-        }
-        
-        // u91cdu7f6eu8868u5355
-        messageTextInput.value = '';
-        
-        // u663eu793au6210u529fu6d88u606f
-        if (savedMessage) {
-            savedMessage.textContent = '留言发送成功！';
-            savedMessage.style.opacity = 1;
-            
-            setTimeout(function() {
-                savedMessage.style.opacity = 0;
-            }, 2000);
+        // 保存成功后才清空输入框并提示成功
+        const submitButton = messageForm.querySelector('button[type="submit"]');
+        submitButton.disabled = true;
+        try {
+            if (editingMessageId) {
+                const found = await updateMessage(editingMessageId, text);
+                stopEdit();
+                if (!found) {
+                    alert('这条留言已被删除。内容已保留，再次点击发送可作为新留言发布。');
+                    return;
+                }
+                showSavedMessage('留言更新成功！');
+            } else {
+                await saveMessage({
+                    id: Date.now(),
+                    author: name,
+                    text: text,
+                    time: new Date().toLocaleString(),
+                    createdAt: Date.now()
+                });
+                showSavedMessage('留言发送成功！');
+            }
+            messageTextInput.value = '';
+        } catch (error) {
+            console.error('保存留言失败:', error);
+            alert('留言保存失败，内容已保留。请检查网络或重新登录后再试。');
+        } finally {
+            submitButton.disabled = false;
         }
     });
+    
+    // 显示操作结果
+    function showSavedMessage(text) {
+        if (!savedMessage) return;
+        savedMessage.textContent = text;
+        savedMessage.style.opacity = 1;
+        
+        setTimeout(function() {
+            savedMessage.style.opacity = 0;
+        }, 2000);
+    }
     
     // u52a0u8f7du6240u6709u7559u8a00
     function loadMessages() {
@@ -85,7 +97,7 @@ document.addEventListener('DOMContentLoaded', function() {
         }
         
         // u83b7u53d6u4fdd u5b58u7684u7559u8a00
-        const messages = getMessages();
+        const messages = sharedList.cached('messages');
         
         if (messages.length === 0) {
             messageList.innerHTML = '';
@@ -149,8 +161,8 @@ document.addEventListener('DOMContentLoaded', function() {
     function startEdit(messageId) {
         
         // u83b7u53d6u7559u8a00u6570u636e
-        const messages = getMessages();
-        const message = messages.find(m => m.id == messageId);
+        const messages = sharedList.cached('messages');
+        const message = messages.find(m => m.id === messageId);
         
         if (message) {
             // u8bbeu7f6eu5f53u524du7f16u8f91u7684u7559u8a00ID
@@ -163,144 +175,50 @@ document.addEventListener('DOMContentLoaded', function() {
             // u66f4u6539u63d0u4ea4u6309u94aeu6587u5b57
             const submitButton = messageForm.querySelector('button[type="submit"]');
             if (submitButton) {
-                submitButton.textContent = 'u66f4u65b0u7559u8a00';
+                submitButton.textContent = '更新留言';
             }
         }
     }
     
-    // u66f4u65b0u7559u8a00
-    function updateMessage(messageId, newText) {
-        
-        // u83b7u53d6u6240u6709u7559u8a00
-        const messages = getMessages();
-        
-        // u627eu5230u8981u7f16u8f91u7684u7559u8a00
-        const messageIndex = messages.findIndex(message => message.id == messageId);
-        
-        if (messageIndex !== -1) {
-            // u66f4u65b0u7559u8a00u5185u5bb9
-            messages[messageIndex].text = newText.trim();
-            messages[messageIndex].edited = true;
-            messages[messageIndex].time = new Date().toLocaleString();
-            
-            // u4fdd u5b58u5230u672cu5730u5b58u50a8
-            localStorage.setItem('messages', JSON.stringify(messages));
-            
-            // u4fdd u5b58u5230Firebase
-            saveMessagesToFirebase(messages);
-            
-            // u91cdu65b0u52a0u8f7du7559u8a00
-            loadMessages();
-            
-            // u91cdu7f6eu7f16u8f91u72b6u6001
-            editingMessageId = null;
-            
-            // u91cdu7f6eu63d0u4ea4u6309u94aeu6587u5b57
-            const submitButton = messageForm.querySelector('button[type="submit"]');
-            if (submitButton) {
-                submitButton.textContent = 'u53d1u9001';
-            }
-            
-            // u663eu793au6210u529fu6d88u606f
-            if (savedMessage) {
-                savedMessage.textContent = 'u7559u8a00u66f4u65b0u6210u529fuff01';
-                savedMessage.style.opacity = 1;
-                
-                setTimeout(function() {
-                    savedMessage.style.opacity = 0;
-                }, 2000);
-            }
-        }
+    // 退出编辑状态
+    function stopEdit() {
+        editingMessageId = null;
+        messageForm.querySelector('button[type="submit"]').textContent = '发送';
     }
     
-    // u5220u9664u7559u8a00
-    function deleteMessage(messageId) {
-        
-        // u83b7u53d6u73b0u6709u7559u8a00
-        const messages = getMessages();
-        
-        // u8fc7u6ee4u6389u8981u5220u9664u7684u7559u8a00
-        const filteredMessages = messages.filter(message => message.id != messageId);
-        
-        // u4fdd u5b58u5230u672cu5730u5b58u50a8
-        localStorage.setItem('messages', JSON.stringify(filteredMessages));
-        
-        // u4fdd u5b58u5230Firebase
-        saveMessagesToFirebase(filteredMessages);
-        
-        // u91cdu65b0u52a0u8f7du7559u8a00
+    // 更新留言，返回该留言是否还存在
+    async function updateMessage(messageId, newText) {
+        const time = new Date().toLocaleString();
+        const messages = await sharedList.change('messages', list => list.map(message =>
+            message.id === messageId ? { ...message, text: newText, edited: true, time: time } : message
+        ));
+        loadMessages();
+        return messages.some(message => message.id === messageId);
+    }
+    
+    // 删除留言
+    async function deleteMessage(messageId) {
+        try {
+            await sharedList.change('messages', list => list.filter(message => message.id !== messageId));
+        } catch (error) {
+            console.error('删除留言失败:', error);
+            alert('留言删除失败。请检查网络或重新登录后再试。');
+            return;
+        }
         loadMessages();
         
-        // u663eu793au6210u529fu6d88u606f
-        if (savedMessage) {
-            savedMessage.textContent = '留言已删除！';
-            savedMessage.style.opacity = 1;
-            
-            setTimeout(function() {
-                savedMessage.style.opacity = 0;
-            }, 2000);
+        // 如果正在编辑被删除的留言，退出编辑状态
+        if (editingMessageId === messageId) {
+            stopEdit();
+            messageTextInput.value = '';
         }
+        showSavedMessage('留言已删除！');
     }
     
-    // u4fdd u5b58u7559u8a00
-    function saveMessage(message) {
-        
-        // u83b7u53d6u73b0u6709u7559u8a00
-        const messages = getMessages();
-        
-        // 添加新留言到数组开头，确保最新留言在最前面
-        messages.unshift(message);
-        
-        // u4fdd u5b58u5230u672cu5730u5b58u50a8
-        localStorage.setItem('messages', JSON.stringify(messages));
-        
-        // u4fdd u5b58u5230Firebase
-        saveMessagesToFirebase(messages);
-        
-        // u91cdu65b0u52a0u8f7du7559u8a00
+    // 保存新留言，最新的在最前面
+    async function saveMessage(message) {
+        await sharedList.change('messages', list => [message, ...list]);
         loadMessages();
-    }
-    
-    // u83b7u53d6u6240u6709u7559u8a00
-    function getMessages() {
-        const messagesJson = localStorage.getItem('messages');
-        return messagesJson ? JSON.parse(messagesJson) : [];
-    }
-    
-    // u4eceFirebaseu52a0u8f7du7559u8a00
-    function loadMessagesFromFirebase() {
-        try {
-            if (typeof firebase !== 'undefined' && firebase.apps.length > 0) {
-                const db = firebase.database();
-                db.ref('messages').once('value')
-                    .then(snapshot => {
-                        const firebaseMessages = snapshot.val();
-                        if (firebaseMessages) {
-                            // u5c06Firebaseu6570u636eu4fdd u5b58u5230u672cu5730u5b58u50a8
-                            localStorage.setItem('messages', JSON.stringify(firebaseMessages));
-                            // u91cdu65b0u52a0u8f7du7559u8a00
-                            loadMessages();
-                        }
-                    })
-                    .catch(error => console.error('u4eceFirebaseu52a0u8f7du7559u8a00u5931u8d25:', error));
-            }
-        } catch (error) {
-            console.error('Firebaseu64cdu4f5cu5931u8d25:', error);
-        }
-    }
-    
-    // u4fdd u5b58u7559u8a00u5230Firebase
-    function saveMessagesToFirebase(messages) {
-        try {
-            if (typeof firebase !== 'undefined' && firebase.apps.length > 0) {
-                const db = firebase.database();
-                db.ref('messages').set(messages)
-
-                    .catch(error => console.error('u4fdd u5b58u5230Firebaseu5931u8d25:', error));
-            }
-        } catch (error) {
-            console.error('Firebaseu64cdu4f5cu5931u8d25:', error);
-        }
     }
     
     // HTMLu8f6cu4e49u51fdu6570uff0cu9632u6b62XSSu653bu51fb

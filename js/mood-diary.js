@@ -12,11 +12,11 @@ document.addEventListener('DOMContentLoaded', function() {
     // 当前正在编辑的日记ID
     let editingMoodId = null;
     
-    // 尝试从 Firebase 加载日记
-    loadMoodsFromFirebase();
-    
-    // 加载日记（如果 Firebase 加载失败，将使用本地数据）
+    // 先显示本地缓存，再从 Firebase 更新
     loadMoods();
+    sharedList.load('moods')
+        .then(loadMoods)
+        .catch(error => console.error('从 Firebase 加载日记失败:', error));
     
     // 心情图标点击事件
     moodIcons.forEach(icon => {
@@ -33,7 +33,7 @@ document.addEventListener('DOMContentLoaded', function() {
     });
     
     // 提交日记表单事件
-    moodForm.addEventListener('submit', function(e) {
+    moodForm.addEventListener('submit', async function(e) {
         e.preventDefault();
         
         const title = moodTitleInput.value.trim();
@@ -55,25 +55,37 @@ document.addEventListener('DOMContentLoaded', function() {
             return;
         }
         
-        if (editingMoodId) {
-            // 更新已有日记
-            updateMood(editingMoodId, title, content, mood);
-        } else {
-            // 创建新日记
-            const moodEntry = {
-                id: Date.now(),
-                title: title,
-                content: content,
-                mood: mood,
-                date: new Date().toLocaleString(),
-                createdAt: Date.now()
-            };
-            
-            saveMood(moodEntry);
+        // 保存成功后才重置表单并提示成功
+        const submitButton = moodForm.querySelector('.submit-button');
+        submitButton.disabled = true;
+        try {
+            if (editingMoodId) {
+                const found = await updateMood(editingMoodId, title, content, mood);
+                if (!found) {
+                    stopEditMood();
+                    alert('这篇日记已被删除。内容已保留，再次点击保存可作为新日记保存。');
+                    return;
+                }
+                resetMoodForm();
+                alert('日记已更新！');
+            } else {
+                await saveMood({
+                    id: Date.now(),
+                    title: title,
+                    content: content,
+                    mood: mood,
+                    date: new Date().toLocaleString(),
+                    createdAt: Date.now()
+                });
+                resetMoodForm();
+                alert('日记保存成功！');
+            }
+        } catch (error) {
+            console.error('保存日记失败:', error);
+            alert('日记保存失败，内容已保留。请检查网络或重新登录后再试。');
+        } finally {
+            submitButton.disabled = false;
         }
-        
-        // 重置表单
-        resetMoodForm();
     });
     
     // 加载所有日记
@@ -88,7 +100,7 @@ document.addEventListener('DOMContentLoaded', function() {
         }
         
         // 获取保存的日记
-        const moods = getMoods();
+        const moods = sharedList.cached('moods');
         
         if (moods.length === 0) {
             moodList.innerHTML = '';
@@ -175,8 +187,8 @@ document.addEventListener('DOMContentLoaded', function() {
     function startEditMood(moodId) {
         
         // 获取日记数据
-        const moods = getMoods();
-        const mood = moods.find(m => m.id == moodId);
+        const moods = sharedList.cached('moods');
+        const mood = moods.find(m => m.id === moodId);
         
         if (mood) {
             // 设置当前编辑的日记ID
@@ -207,127 +219,49 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     }
     
-    // 更新日记
-    function updateMood(moodId, title, content, mood) {
-        
-        // 获取日记数据
-        const moods = getMoods();
-        const moodIndex = moods.findIndex(m => m.id == moodId);
-        
-        if (moodIndex !== -1) {
-            // 更新日记内容
-            moods[moodIndex].title = title;
-            moods[moodIndex].content = content;
-            moods[moodIndex].mood = mood;
-            moods[moodIndex].edited = true;
-            moods[moodIndex].editDate = new Date().toLocaleString();
-            
-            // 保存更新后的日记
-            localStorage.setItem('moods', JSON.stringify(moods));
-            
-            // 重新加载日记
-            loadMoods();
-            
-            // 显示成功消息
-            alert('日记已更新！');
-        }
-        
-        // 清除编辑状态
-        editingMoodId = null;
-        
-        // 恢复提交按钮文字
-        const submitButton = moodForm.querySelector('.submit-button');
-        if (submitButton) {
-            submitButton.textContent = '保存日记';
-        }
+    // 更新日记，返回该日记是否还存在
+    async function updateMood(moodId, title, content, mood) {
+        const changes = {
+            title: title,
+            content: content,
+            mood: mood,
+            edited: true,
+            editDate: new Date().toLocaleString()
+        };
+        const moods = await sharedList.change('moods', list => list.map(entry =>
+            entry.id === moodId ? { ...entry, ...changes } : entry
+        ));
+        loadMoods();
+        return moods.some(entry => entry.id === moodId);
     }
     
     // 删除日记
-    function deleteMood(moodId) {
-        
-        // 获取日记数据
-        let moods = getMoods();
-        
-        // 过滤掉要删除的日记
-        moods = moods.filter(mood => mood.id != moodId);
-        
-        // 保存更新后的日记
-        localStorage.setItem('moods', JSON.stringify(moods));
-        
-        // 保存到Firebase
-        saveMoodsToFirebase(moods);
-        
-        // 重新加载日记
+    async function deleteMood(moodId) {
+        try {
+            await sharedList.change('moods', list => list.filter(mood => mood.id !== moodId));
+        } catch (error) {
+            console.error('删除日记失败:', error);
+            alert('日记删除失败。请检查网络或重新登录后再试。');
+            return;
+        }
         loadMoods();
         
         // 如果正在编辑被删除的日记，重置表单
-        if (editingMoodId == moodId) {
+        if (editingMoodId === moodId) {
             resetMoodForm();
         }
     }
     
-    // 保存日记
-    function saveMood(mood) {
-        
-        // 获取现有日记
-        const moods = getMoods();
-        
-        // 添加新日记
-        moods.push(mood);
-        
-        // 保存到本地存储
-        localStorage.setItem('moods', JSON.stringify(moods));
-        
-        // 保存到Firebase
-        saveMoodsToFirebase(moods);
-        
-        // 重新加载日记
+    // 保存新日记
+    async function saveMood(mood) {
+        await sharedList.change('moods', list => [...list, mood]);
         loadMoods();
-        
-        // 显示成功消息
-        alert('日记保存成功！');
     }
     
-    // 获取所有日记
-    function getMoods() {
-        const moodsJson = localStorage.getItem('moods');
-        return moodsJson ? JSON.parse(moodsJson) : [];
-    }
-    
-    // 从 Firebase 加载日记
-    function loadMoodsFromFirebase() {
-        try {
-            if (typeof firebase !== 'undefined' && firebase.apps.length > 0) {
-                const db = firebase.database();
-                db.ref('moods').once('value')
-                    .then(snapshot => {
-                        const firebaseMoods = snapshot.val();
-                        if (firebaseMoods) {
-                            // 将 Firebase 数据保存到本地存储
-                            localStorage.setItem('moods', JSON.stringify(firebaseMoods));
-                            // 重新加载日记
-                            loadMoods();
-                        }
-                    })
-                    .catch(error => console.error('从 Firebase 加载日记失败:', error));
-            }
-        } catch (error) {
-            console.error('Firebase 操作失败:', error);
-        }
-    }
-    
-    // 保存日记到 Firebase
-    function saveMoodsToFirebase(moods) {
-        try {
-            if (typeof firebase !== 'undefined' && firebase.apps.length > 0) {
-                const db = firebase.database();
-                db.ref('moods').set(moods)
-
-                    .catch(error => console.error('保存到 Firebase 失败:', error));
-            }
-        } catch (error) {
-            console.error('Firebase 操作失败:', error);
-        }
+    // 退出编辑状态
+    function stopEditMood() {
+        editingMoodId = null;
+        moodForm.querySelector('.submit-button').textContent = '保存日记';
     }
     
     // 重置日记表单
@@ -335,16 +269,11 @@ document.addEventListener('DOMContentLoaded', function() {
         moodTitleInput.value = '';
         moodContentInput.value = '';
         selectedMoodInput.value = '';
-        editingMoodId = null;
         
         // 移除所有心情图标的选中状态
         moodIcons.forEach(icon => icon.classList.remove('selected'));
         
-        // 恢复提交按钮文字
-        const submitButton = moodForm.querySelector('.submit-button');
-        if (submitButton) {
-            submitButton.textContent = '保存日记';
-        }
+        stopEditMood();
     }
     
     // HTML转义函数，防止XSS攻击
